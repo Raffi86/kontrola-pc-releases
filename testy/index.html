@@ -221,7 +221,7 @@ async function finish() {
       <p class="reward" id="rw"><span class="spin"></span>Wysyłam wynik…</p>
       <p class="muted" id="rwi"></p>
     </div>
-    ${bad.length ? `<div class="card"><h2>Do poprawy (${bad.length})</h2>${bad.map(x => `<div class="mist"><b>${esc(x.q.q)}</b><br>Twoja: ${esc(x.a.odp)}<br>Dobra: <b style="color:var(--ok)">${esc(x.q.dobra)}</b></div>`).join("")}</div>` : `<div class="card center"><h2>Bez błędów – brawo! 👏</h2></div>`}
+    ${bad.length ? `<div class="card"><h2>Do poprawy (${bad.length})</h2>${bad.map(x => `<div class="mist" style="overflow:hidden">${x.q.img && /^https:\/\/((commons|upload)\.wikimedia\.org|raffi86\.github\.io)\//.test(x.q.img) ? `<img src="${esc(x.q.img)}" alt="" style="height:70px;float:right;margin:0 0 6px 10px">` : ""}<b>${esc(x.q.q)}</b><br>Twoja: ${esc(x.a.odp)}<br>Dobra: <b style="color:var(--ok)">${esc(x.q.dobra)}</b></div>`).join("")}</div>` : `<div class="card center"><h2>Bez błędów – brawo! 👏</h2></div>`}
     <button class="btn wide" onclick="home()">Wróć do testów</button>`;
   window.scrollTo(0, 0);
   // szacunek nagrody (do karty „Czeka na komputer” w Mój czas) – prawdziwą liczy komputer
