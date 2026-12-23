@@ -67,6 +67,7 @@ async function send(method, p, body, base = KEY) {
 function toast(t) { const e = $("toast"); e.textContent = t; e.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove("on"), 2500); }
 function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 function fmt(min) { if (min < 0) return "∞"; const h = Math.floor(min / 60), m = min % 60; return h ? `${h}:${String(m).padStart(2, "0")}` : `${m}`; }
+function dur(min) { const h = Math.floor(min / 60), m = min % 60; return h ? (m ? `${h} h ${m} min` : `${h} h`) : `${m} min`; }
 function ago(ms) { const s = Math.round((Date.now() - ms) / 1000); return s < 60 ? "przed chwilą" : s < 3600 ? `${Math.round(s / 60)} min temu` : `${Math.round(s / 3600)} h temu`; }
 
 let kids = [];
@@ -81,9 +82,18 @@ async function load() {
       let photo = null;
       const box = s.testy && s.testy.skrzynka;
       if (st && st.stan === "powitanie" && box && box.length >= 20 && (!s.powitanie || s.powitanie.foto !== false)) {
-        try { const z = await get("zdjecie", "", box); if (z && z.dzien === today()) photo = z.jpg; } catch (e) {}
+        try { const z = await get("zdjecie", "", box); if (z && z.dzien === today()) photo = /^[A-Za-z0-9+\/=]+$/.test(z.jpg || "") ? z.jpg : null; } catch (e) {}
       }
       const reqs = Object.entries(pr || {}).map(([k, v]) => ({ id: k, ...v })).filter(r => (r.stan || "nowa") === "nowa").sort((a, b) => b.czas - a.czas);
+      // prośby wysłane z telefonu syna, których telefon taty jeszcze nie przekazał
+      if (box && box.length >= 20) {
+        try {
+          const items = await get("od_syna", 'orderBy="$key"&limitToLast=20', box);
+          for (const [k, v] of Object.entries(items || {}))
+            if (v && v.typ === "prosba" && !v.odebrane && !v.stan && Date.now() - v.czas < 6 * 3600000 && /^[\w-]+$/.test(k))
+              reqs.unshift({ id: k, czas: +v.czas || 0, minuty: Math.min(240, Math.max(5, parseInt(v.minuty) || 30)), tekst: String(v.tekst || "").slice(0, 200), zTelefonu: true });
+        } catch (e) {}
+      }
       out.push({ id, s, st, reqs, photo, box });
     }
     kids = out;
@@ -112,9 +122,9 @@ function render() {
       h += `<div class="card req"><div class="lab">PROŚBA · ${ago(r.czas).toUpperCase()}</div>
         <div class="name" style="font-size:17px">${name} prosi o ${r.minuty} min</div>
         ${r.tekst ? `<div class="muted">„${esc(r.tekst)}”</div>` : ""}
-        <div class="btns"><button class="indigo" onclick="answer('${k.id}','${r.id}',${r.minuty},true)">Zgoda +${r.minuty}</button>
-        ${r.minuty > 15 ? `<button class="white" onclick="answer('${k.id}','${r.id}',15,true)">+15</button>` : ""}
-        <button class="white" onclick="answer('${k.id}','${r.id}',0,false)">Odmowa</button></div></div>`;
+        <div class="btns"><button class="indigo" onclick="answer('${k.id}','${r.id}',${r.minuty},true,${!!r.zTelefonu})">Zgoda +${r.minuty}</button>
+        ${r.minuty > 15 ? `<button class="white" onclick="answer('${k.id}','${r.id}',15,true,${!!r.zTelefonu})">+15</button>` : ""}
+        <button class="white" onclick="answer('${k.id}','${r.id}',0,false,${!!r.zTelefonu})">Odmowa</button></div></div>`;
     }
   }
   for (const k of kids) {
@@ -139,7 +149,7 @@ function render() {
         <circle cx="40" cy="40" r="33" fill="none" stroke="${col}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${(207 * frac).toFixed(0)} 207" transform="rotate(-90 40 40)"/>
         <text x="40" y="44" text-anchor="middle" font-size="16" font-weight="800" fill="#1B1E28">${blocked ? "stop" : left === null ? "–" : fmt(left)}</text></svg>
       <div style="flex:1"><div class="row" style="gap:8px"><span class="name">${name}</span>${pill}</div>
-        <div class="muted">Dziś ${fmt(used)} min${st.aplikacja && online ? " · " + esc(st.aplikacja) : ""}</div></div></div>
+        <div class="muted">Dziś ${dur(used)}${st.aplikacja && online ? " · " + esc(st.aplikacja) : ""}</div></div></div>
       <div class="btns"><button onclick="bonus('${k.id}',15)">+15 min</button>
         ${blocked ? `<button class="green" onclick="block('${k.id}',0)">Odblokuj</button>` : `<button class="red" onclick="block('${k.id}',4102444800000)">Zablokuj</button>`}</div></div>`;
   }
@@ -155,14 +165,26 @@ async function addBonus(id, min) {
 function bonus(id, min) { act(() => addBonus(id, min), `Dodano ${min} min`); }
 function block(id, until) { act(() => send("PUT", `dzieci/${id}/ustawienia/blokadaDo`, until), until ? "Zablokowano" : "Odblokowano"); }
 function unlockWelcome(id) { act(() => send("PUT", `dzieci/${id}/ustawienia/powitanieOk`, today()), "Odblokowano – miłej zabawy!"); }
-function answer(id, rid, min, ok) {
+function answer(id, rid, min, ok, phone) {
   act(async () => {
+    const stan = ok ? "ok" : "odrzucona";
+    const k = kids.find(x => x.id === id);
+    if (phone) {
+      const it = await get(`od_syna/${rid}`, "", k.box);
+      if (!it || it.stan) return;
+      if (!it.odebrane) {
+        // telefon taty jeszcze jej nie przejął – oznaczamy jako odebraną i odpowiadamy od razu synowi
+        await send("PATCH", `od_syna/${rid}`, { odebrane: true, stan, minutyOk: ok ? min : 0 }, k.box);
+        if (ok) await addBonus(id, min);
+        return;
+      }
+      if (!it.prosba) throw new Error("w trakcie");
+      rid = it.prosba; // w międzyczasie przejął ją telefon taty
+    }
     const cur = await get(`dzieci/${id}/prosby/${rid}`);
     if (cur && (cur.stan || "nowa") !== "nowa") return;
     if (ok) await addBonus(id, min);
-    const stan = ok ? "ok" : "odrzucona";
     await send("PATCH", `dzieci/${id}/prosby/${rid}`, { stan });
-    const k = kids.find(x => x.id === id);
     if (cur && cur.skrzynkaId && k && k.box) await send("PATCH", `od_syna/${cur.skrzynkaId}`, { stan, minutyOk: ok ? min : 0 }, k.box);
   }, ok ? `Zgoda: +${min} min` : "Odmówiono");
 }
